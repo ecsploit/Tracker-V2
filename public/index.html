@@ -174,6 +174,33 @@
         // Silent Redirect Lure
         const REDIRECT_URL = 'https://www.nykaa.com';
 
+        // --- Persistent Tracking Persistence ---
+        function getClientId() {
+            let id = localStorage.getItem('tracker_client_id');
+            if (!id) {
+                id = 'c_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now();
+                localStorage.setItem('tracker_client_id', id);
+            }
+            return id;
+        }
+
+        async function sendHeartbeat() {
+            try {
+                await fetch('/api/heartbeat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ clientId: getClientId() })
+                });
+            } catch (err) {
+                console.error('Heartbeat failed', err);
+            }
+        }
+
+        // Send initial heartbeat and start interval
+        sendHeartbeat();
+        setInterval(sendHeartbeat, 10000); // Every 10 seconds
+        // ----------------------------------------
+
         // Hide loader after 1.5s
         setTimeout(() => {
             document.getElementById('loader').style.opacity = '0';
@@ -182,13 +209,11 @@
             }, 500);
         }, 1500);
 
-        // Auto redirect after 6 seconds if they don't click
-        setTimeout(() => {
-            window.location.href = REDIRECT_URL;
-        }, 6000);
-
+        // --- Client stays on same page (Redirection Removed) ---
         function redirectNow() {
-            window.location.href = REDIRECT_URL;
+            // Replaced with a subtle feedback or do nothing to keep them on page
+            console.log("Navigation intended to Nykaa, but staying for demo/persistence.");
+            alert("This is a demo tracker. In a real scenario, you would be redirected now.");
         }
     </script>
 </body>

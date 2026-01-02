@@ -16,15 +16,23 @@ require('dotenv').config();
 const app = express();
 const port = process.env.PORT || 3000;
 
-// Initialize Database
+// Initialize Databases
 const db = new Datastore({
     filename: path.join(__dirname, 'logs.db'),
+    autoload: true
+});
+
+const clientsDb = new Datastore({
+    filename: path.join(__dirname, 'clients.db'),
     autoload: true
 });
 
 // Promisify DB methods
 const dbInsert = promisify(db.insert.bind(db));
 const dbFind = promisify(db.find.bind(db));
+const clientsFind = promisify(clientsDb.find.bind(clientsDb));
+const clientsUpdate = promisify(clientsDb.update.bind(clientsDb));
+const clientsFindOne = promisify(clientsDb.findOne.bind(clientsDb));
 
 // Test Insert on Startup
 (async () => {
@@ -104,12 +112,21 @@ app.get('/api/logs', async (req, res) => {
 app.get('/api/stats', async (req, res) => {
     try {
         const logs = await dbFind({});
+        const clients = await clientsFind({});
+
+        const now = new Date();
+        const onlineThreshold = 30 * 1000; // 30 seconds
+        const onlineClients = clients.filter(c => (now - new Date(c.lastSeen)) < onlineThreshold);
+
         const stats = {
             totalRequests: logs.length,
+            uniqueClients: clients.length,
+            onlineClients: onlineClients.length,
             topIPs: {},
             topURLs: {},
             browsers: {},
-            os: {}
+            os: {},
+            hourlyTraffic: {}
         };
 
         logs.forEach(log => {
@@ -119,12 +136,46 @@ app.get('/api/stats', async (req, res) => {
                 stats.browsers[log.userAgent.family] = (stats.browsers[log.userAgent.family] || 0) + 1;
                 stats.os[log.userAgent.os] = (stats.os[log.userAgent.os] || 0) + 1;
             }
+
+            // Hourly traffic for charts
+            if (log.timestamp) {
+                const hour = new Date(log.timestamp).getHours();
+                stats.hourlyTraffic[hour] = (stats.hourlyTraffic[hour] || 0) + 1;
+            }
         });
 
         res.json(stats);
     } catch (err) {
         console.error('Fetch stats error:', err);
         res.status(500).json({ error: 'Failed to fetch stats', details: err.message });
+    }
+});
+
+// Heartbeat Endpoint
+app.post('/api/heartbeat', async (req, res) => {
+    const { clientId } = req.body;
+    if (!clientId) return res.status(400).json({ error: 'ClientId required' });
+
+    const agent = useragent.parse(req.headers['user-agent']);
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+
+    const clientData = {
+        clientId,
+        ip,
+        userAgent: {
+            family: agent.family,
+            os: agent.os.toString(),
+            device: agent.device.toString()
+        },
+        lastSeen: new Date().toISOString()
+    };
+
+    try {
+        await clientsUpdate({ clientId }, { $set: clientData }, { upsert: true });
+        res.json({ success: true });
+    } catch (err) {
+        console.error('Heartbeat error:', err);
+        res.status(500).json({ error: 'Failed to record heartbeat' });
     }
 });
 
